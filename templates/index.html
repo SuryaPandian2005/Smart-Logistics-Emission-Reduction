@@ -1,0 +1,215 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<title>🌿 Carbon Emission Analyzer</title>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+<script src="https://translate.google.com/translate_a/element.js?cb=googleTranslateElementInit"></script>
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.5.1/dist/confetti.browser.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/leaflet-routing-machine@3.2.12/dist/leaflet-routing-machine.js"></script>
+
+<style>
+body {
+  font-family: 'Poppins', sans-serif;
+  background: linear-gradient(135deg,#a8edea,#fed6e3);
+  margin:0; padding:0;
+  display:flex; justify-content:center; align-items:flex-start;
+  min-height:100vh;
+}
+.container {
+  width:95%; max-width:1200px;
+  background:#fff; border-radius:20px;
+  display:flex; flex-wrap:wrap;
+  box-shadow:0 8px 25px rgba(0,0,0,0.2);
+  margin-top:20px;
+}
+.left, .right {
+  flex:1; padding:20px; min-width:350px;
+}
+.left { background:#f0f7fa; position:relative; }
+input, select { width:100%; margin:6px 0; padding:8px; border-radius:6px; border:1px solid #ccc; }
+button {
+  width:48%; padding:10px; margin-top:5px;
+  border:none; border-radius:8px; font-weight:bold; cursor:pointer;
+  transition:0.3s;
+}
+button#submitBtn { background:#4a90e2; color:white; }
+button#submitBtn:hover { background:#357ABD; }
+button#resetBtn { background:#ccc; color:#333; }
+button#resetBtn:hover { background:#999; }
+.info {
+  font-size:12px; color:#555; margin-bottom:5px; opacity:0.9;
+  transition:opacity 0.5s;
+}
+.result {
+  background:#fff; padding:15px; border-radius:12px;
+  box-shadow:0 4px 12px rgba(0,0,0,0.1);
+  margin-bottom:10px;
+  max-height:300px; overflow:auto;
+  transition:all 0.5s;
+}
+.safe {
+  text-align:center; font-weight:bold; color:#4caf50; margin-top:10px;
+  animation:fadeIn 1s ease forwards;
+}
+.segment-card { padding:8px; border-radius:8px; margin:4px 0; background:#e3f2fd; box-shadow:0 2px 8px rgba(0,0,0,0.1); font-size:12px; }
+
+.charts-container { display:flex; justify-content:space-between; gap:5px; flex-wrap:wrap; margin-top:10px; }
+.charts-container canvas { max-width:120px !important; max-height:120px !important; }
+
+#map { height:200px; width:100%; margin-top:10px; border-radius:12px; box-shadow:0 3px 10px rgba(0,0,0,0.1); }
+
+.progress-container { width:100%; background:#eee; border-radius:8px; margin-top:8px; }
+.progress-bar { height:15px; width:0%; background:#4caf50; border-radius:8px; transition:width 1s ease-in-out; }
+
+@keyframes fadeIn { from {opacity:0;} to {opacity:1;} }
+</style>
+</head>
+<body>
+<div class="container">
+  <div class="left">
+    <div id="google_translate_element"></div>
+    <h3>🌍 Carbon Emission Input</h3>
+    <form id="predictForm">
+      <label>Current Location</label>
+      <input type="text" name="current_location" placeholder="Starting point" required>
+      <div class="info" id="infoStart">Enter where your trip begins</div>
+
+      <label>Destination</label>
+      <input type="text" name="destination" placeholder="Destination" required>
+      <div class="info" id="infoDest">Your travel endpoint</div>
+
+      <label>Vehicle Type</label>
+      <select name="vehicle_type" id="vehicleSelect">
+        <option>Car</option><option>Bike</option><option>Truck</option>
+      </select>
+      <div class="info" id="infoVehicle">Choose vehicle type</div>
+
+      <div id="loadContainer" style="display:none;">
+        <label>Load (tons)</label>
+        <input type="number" name="load_tons" placeholder="e.g.,2">
+        <div class="info" id="infoLoad">Only for trucks</div>
+      </div>
+
+      <label>Fuel Type</label>
+      <select name="fuel_type"><option>Petrol</option><option>Diesel</option><option>Electric</option></select>
+
+      <label>Traffic Level</label>
+      <select name="traffic_level"><option>Low</option><option>Medium</option><option>High</option></select>
+
+      <label>Road Type</label>
+      <select name="road_type"><option>Highway</option><option>City</option><option>Rural</option></select>
+
+      <label>Distance (km)</label>
+      <input type="number" name="distance_km" placeholder="Distance" required>
+
+      <button type="submit" id="submitBtn">Predict 🚗</button>
+      <button type="button" id="resetBtn">Reset 🔄</button>
+      <button type="button" id="stopVoice">🔇 Stop Voice</button>
+    </form>
+  </div>
+
+  <div class="right">
+    <h3>📊 Analysis</h3>
+    <div id="result" class="result">No results yet...</div>
+    <div id="segments"></div>
+    <div class="progress-container"><div class="progress-bar" id="progressBar"></div></div>
+    <div class="charts-container">
+      <canvas id="barChart"></canvas>
+      <canvas id="pieChart"></canvas>
+    </div>
+    <div id="map"></div>
+    <div id="safeMsg" class="safe" style="display:none;">✅ Have a Safe Ride!</div>
+  </div>
+</div>
+
+<script>
+function googleTranslateElementInit(){
+  new google.translate.TranslateElement({pageLanguage:'en', includedLanguages:'en,fr,es,hi,ta', layout:google.translate.TranslateElement.InlineLayout.SIMPLE},'google_translate_element');
+}
+
+const vehicleSelect=document.getElementById("vehicleSelect");
+const loadContainer=document.getElementById("loadContainer");
+vehicleSelect.addEventListener("change",()=>{loadContainer.style.display=vehicleSelect.value==="Truck"?"block":"none";});
+
+let barChart=null, pieChart=null, currentSpeech=null;
+
+// Map init
+let map = L.map('map').setView([13.0827,80.2707],6);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{attribution:'&copy; OSM'}).addTo(map);
+let routingControl=null;
+
+// Info auto-hide
+function showInfo(id){
+  const el=document.getElementById(id);
+  el.style.opacity=1;
+  setTimeout(()=>{el.style.opacity=0;},3000);
+}
+
+// Reset function
+document.getElementById("resetBtn").addEventListener("click", ()=>{
+  document.getElementById("predictForm").reset();
+  document.getElementById("result").innerHTML="No results yet...";
+  document.getElementById("segments").innerHTML="";
+  document.getElementById("progressBar").style.width="0%";
+  if(barChart) barChart.destroy();
+  if(pieChart) pieChart.destroy();
+  if(routingControl) map.removeControl(routingControl);
+  document.getElementById("safeMsg").style.display="none";
+  window.speechSynthesis.cancel();
+});
+
+// Form submit
+document.getElementById("predictForm").addEventListener("submit",async(e)=>{
+  e.preventDefault();
+  const formData=new FormData(e.target);
+  if(vehicleSelect.value!=="Truck") formData.set("load_tons",0);
+
+  const res=await fetch("/predict",{method:"POST", body:formData});
+  const data=await res.json();
+
+  const resultDiv=document.getElementById("result");
+  const segmentsDiv=document.getElementById("segments");
+  const progressBar=document.getElementById("progressBar");
+  segmentsDiv.innerHTML="";
+
+  if(data.error){ resultDiv.innerHTML=`<p style="color:red">${data.error}</p>`; return; }
+
+  resultDiv.innerHTML=`<p><b>${data.vehicle_type}</b> from <b>${data.current_location}</b> → <b>${data.destination}</b></p>
+  <p>Normal Route: <b>${data.normal_emission}</b> g/km</p>
+  <p>Optimized Route: <b>${data.optimized_emission}</b> g/km</p>
+  <p>Savings: <b>${data.saving_percent}%</b></p>`;
+
+  data.segments?.forEach(s=>{
+    const div=document.createElement("div");
+    div.className="segment-card";
+    div.innerHTML=`<b>${s.from} → ${s.to}</b>: ${s.normal_emission} → ${s.optimized_emission} g/km`;
+    segmentsDiv.appendChild(div);
+  });
+
+  progressBar.style.width=data.saving_percent+"%";
+
+  const barCtx=document.getElementById("barChart").getContext("2d");
+  if(barChart) barChart.destroy();
+  barChart=new Chart(barCtx,{type:"bar", data:{labels:["Normal","Optimized"], datasets:[{label:"Emission", data:[data.normal_emission,data.optimized_emission], backgroundColor:["#ff7675","#55efc4"]}]}, options:{responsive:true}});
+
+  const pieCtx=document.getElementById("pieChart").getContext("2d");
+  if(pieChart) pieChart.destroy();
+  pieChart=new Chart(pieCtx,{type:"pie", data:{labels:["Normal","Optimized"], datasets:[{data:[data.normal_emission,data.optimized_emission], backgroundColor:["#ff7675","#55efc4"]}]}, options:{responsive:true}});
+
+  if(routingControl) map.removeControl(routingControl);
+  routingControl=L.Routing.control({waypoints:[L.latLng(data.start_lat,data.start_lng),L.latLng(data.end_lat,data.end_lng)], routeWhileDragging:true, lineOptions:{styles:[{color:'#4a90e2',weight:5}]}, createMarker:(i,wp)=>L.marker(wp.latLng)}).addTo(map);
+
+  if(currentSpeech) window.speechSynthesis.cancel();
+  currentSpeech=new SpeechSynthesisUtterance(`From ${data.current_location} to ${data.destination}, normal emits ${data.normal_emission} g/km, optimized emits ${data.optimized_emission}, saving ${data.saving_percent}%. Safe ride!`);
+  window.speechSynthesis.speak(currentSpeech);
+  document.getElementById("safeMsg").style.display="block";
+});
+document.getElementById("stopVoice").addEventListener("click",()=>{window.speechSynthesis.cancel();});
+</script>
+
+</body>
+</html>
